@@ -36,7 +36,7 @@ SECRET_KEY = 'django-insecure-w*7t-0pc^p3+xs@cw+k#wu9$602h^u-1*r8rs6t+af#aqkxmt8
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = ['localhost', '192.168.1.22', '127.0.0.1', '100.96.1.18']
+ALLOWED_HOSTS = ['localhost', '192.168.1.22', '127.0.0.1', 'presenze.primopositum.arpa']
 
 DEV_FRONTEND_ORIGINS = [
     "http://localhost:5173",
