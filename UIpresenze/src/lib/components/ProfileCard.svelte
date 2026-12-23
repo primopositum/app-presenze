@@ -2,6 +2,7 @@
   import { Motion } from 'svelte-motion';
   import { createEventDispatcher } from 'svelte';
   import type { UpdateAccountPayload, User } from '$lib/services/users';
+  import { buildUserFilename } from '$lib/utils/filenames';
   import { useCreateSignatureApi, useLatestSignatureApi } from '$lib/hooks/useSignatureApi';
   import { getJiraTokenStatus, overwriteJiraToken } from '$lib/services/jiraCredentials';
   import { jiraControl } from '$lib/stores/jiraControl';
@@ -112,15 +113,20 @@
     });
   }
 
-  function canvasToPngFile(canvas: HTMLCanvasElement, originalName: string): Promise<File> {
+  function canvasToPngFile(canvas: HTMLCanvasElement): Promise<File> {
     return new Promise((resolve, reject) => {
       canvas.toBlob((blob) => {
         if (!blob) {
           reject(new Error('Errore conversione immagine firma.'));
           return;
         }
-        const base = originalName.replace(/\.[^/.]+$/, '') || 'signature';
-        resolve(new File([blob], `${base}_600x300.png`, { type: 'image/png' }));
+        // Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+        const filename = buildUserFilename(
+          user,
+          `firma_${SIGNATURE_WIDTH}x${SIGNATURE_HEIGHT}`,
+          'png'
+        );
+        resolve(new File([blob], filename, { type: 'image/png' }));
       }, 'image/png');
     });
   }
@@ -136,7 +142,7 @@
     // Disegna su area fissa 600x300 (stretch controllato richiesto dal flusso).
     ctx.clearRect(0, 0, SIGNATURE_WIDTH, SIGNATURE_HEIGHT);
     ctx.drawImage(img, 0, 0, SIGNATURE_WIDTH, SIGNATURE_HEIGHT);
-    return canvasToPngFile(canvas, file.name);
+    return canvasToPngFile(canvas);
   }
 
   function fillEditFields() {

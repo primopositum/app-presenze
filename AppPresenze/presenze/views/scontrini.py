@@ -13,6 +13,13 @@ from rest_framework.response import Response
 from django.conf import settings
 from django.http import FileResponse
 from django.utils import timezone
+from ..filenames import (
+    build_auto_pdf_filename,
+    build_user_filename,
+    auto_id_from_filename,
+    auto_pdf_glob,
+    find_auto_pdf,
+)
 from ..models import Trasferta, Automobile
 
 
@@ -76,7 +83,6 @@ def _scontrino_upload_logic(request, t_id: int):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    first_letter = request.user.nome[0].upper() if request.user.nome else "X"
     ext = {
         "image/jpeg": "jpg",
         "image/png": "png",
@@ -86,12 +92,15 @@ def _scontrino_upload_logic(request, t_id: int):
     dest_dir = SCONTRINI_ROOT / _folder_name(trasferta)
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    # Usa un id univoco nel nome e rigenera solo in caso di collisione reale. 
+    # Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>.
+    # L'id univoco fa parte della descrizione e viene rigenerato solo in caso
+    # di collisione reale.
     while True:
         unique_id = uuid.uuid4().hex[:12]
-        filename = (
-            f"giustificativo_{unique_id}_{first_letter}_{request.user.cognome}_"
-            f"{trasferta_date}.{ext}"
+        filename = build_user_filename(
+            request.user,
+            f"giustificativo_{trasferta_date}_{unique_id}",
+            ext,
         )
         dest_path = dest_dir / filename
         if not dest_path.exists():
@@ -297,8 +306,19 @@ def pdf_auto_upload(request, auto_id: int):
     dest_dir = TPDF_ROOT / mese_anno
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    safe_name = f"{auto_id}.pdf"
+    # Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>,
+    # dove l'ID è quello dell'automobile (il PDF è per auto/mese, non per utente).
+    safe_name = build_auto_pdf_filename(request.user, auto_id)
     dest_path = dest_dir / safe_name
+
+    # Un solo PDF per automobile/mese: rimuove eventuali versioni precedenti
+    # (anche caricate da altri utenti o con il vecchio nome <auto_id>.pdf).
+    for stale in list(dest_dir.glob(auto_pdf_glob(auto_id))) + [dest_dir / f"{auto_id}.pdf"]:
+        if stale.is_file() and stale != dest_path:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
 
     with open(dest_path, "wb") as f:
         for chunk in file_obj.chunks():
@@ -344,8 +364,8 @@ def pdf_auto_delete(request, auto_id: int):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    file_path = TPDF_ROOT / mese_anno / f"{auto_id}.pdf"
-    if not file_path.exists() or not file_path.is_file():
+    file_path = find_auto_pdf(TPDF_ROOT / mese_anno, auto_id)
+    if file_path is None:
         return Response(
             {"errors": "PDF non trovato."},
             status=status.HTTP_404_NOT_FOUND,
@@ -409,11 +429,9 @@ def pdf_auto_current_month_list(request):
         if not entry.is_file() or entry.suffix.lower() != ".pdf":
             continue
 
-        auto_id_str = entry.stem
-        if not auto_id_str.isdigit():
+        auto_id = auto_id_from_filename(entry.name)
+        if auto_id is None:
             continue
-
-        auto_id = int(auto_id_str)
 
         st = entry.stat()
         files.append(

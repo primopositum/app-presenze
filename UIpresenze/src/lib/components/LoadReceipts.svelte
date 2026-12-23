@@ -4,6 +4,7 @@
   import { fly, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { timeEntryUser } from '$lib/stores/timeEntryUser';
+  import { buildUserFilename } from '$lib/utils/filenames';
   import { usePdfAutoCurrentMonthList, useScontrini, useUploadPdfAuto } from '$lib/hooks/useTrasferte';
   import type { AutoPdfCurrentMonthItem } from '$lib/services/automobili';
   import type { ScontrinoFile } from '$lib/services/trasferte';
@@ -184,13 +185,18 @@
       'application/pdf': 'pdf'
     };
     const ext = extByType[file.type] ?? 'bin';
-    const idChunk = resolvedUserId;
-    const userName = ($timeEntryUser.user?.nome ?? 'utente')
-      .toLowerCase()
-      .replace(/\s+/g, '-');
     const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const seq = String(idChunk + fileCounter + index).padStart(3, '0');
-    const newName = `scontrino_${userName}_${ymd}_${seq}.${ext}`;
+    const seq = String(resolvedUserId + fileCounter + index).padStart(3, '0');
+    // Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+    const newName = buildUserFilename(
+      {
+        nome: $timeEntryUser.user?.nome,
+        cognome: $timeEntryUser.user?.cognome,
+        id: resolvedUserId
+      },
+      `scontrino_${ymd}_${seq}`,
+      ext
+    );
     return new File([file], newName, { type: file.type });
   }
 

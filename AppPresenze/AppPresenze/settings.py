@@ -42,7 +42,7 @@ DEV_FRONTEND_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://192.168.1.22:5173",
-    "http://localhost:3623",
+    "http://localhost:3623",    
     "http://127.0.0.1:3623",
     "http://192.168.1.22:3623",
     "http://localhost:8080",

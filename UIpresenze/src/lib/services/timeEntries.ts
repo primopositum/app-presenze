@@ -1,6 +1,7 @@
 import { apiBase, authFetch } from '$lib/api';
 import { get } from 'svelte/store';
 import { auth } from '$lib/stores/auth';
+import { filenameFromContentDisposition } from '$lib/utils/filenames';
 
 const BASE = apiBase();
 
@@ -107,14 +108,6 @@ export function createTimeEntryRangeOverride(entry: TimeEntryRangeOverrideCreate
   return request('/time-entries/range-override/', { method: 'POST', json: entry });
 }
 
-
-function filenameFromContentDisposition(header: string | null) {
-  if (!header) return null;
-  const utf8Match = header.match(/filename\*=UTF-8''([^;]+)/i);
-  if (utf8Match?.[1]) return decodeURIComponent(utf8Match[1].replace(/"/g, ''));
-  const filenameMatch = header.match(/filename="?([^";]+)"?/i);
-  return filenameMatch?.[1] ?? null;
-}
 
 function apiErrorMessage(data: any, fallback: string) {
   if (!data) return fallback;

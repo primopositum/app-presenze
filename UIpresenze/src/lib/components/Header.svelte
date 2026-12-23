@@ -17,8 +17,15 @@
   ]);
 
   $: isProfileRoute = $page.url.pathname === '/profilo';
+  // Le viste che elencano utenti e che il toggle "mostra tutti gli utenti" governa.
+  // '/trasferte' e' la sola pagina trasferte con la tendina utente del dossier:
+  // il dettaglio '/trasferte/<id>' non elenca utenti, quindi resta escluso.
+  $: isUserListRoute =
+    isProfileRoute ||
+    $page.url.pathname === '/preMenu' ||
+    $page.url.pathname === '/trasferte';
   $: showAllProfiles = $page.url.searchParams.get('show_all_users') === '1';
-  $: canToggleAllProfiles = isProfileRoute && !!$auth.user?.is_superuser;
+  $: canToggleAllProfiles = isUserListRoute && !!$auth.user?.is_superuser;
   $: currentRouteName = $page.url.pathname.split('/').filter(Boolean)[0] || '';
   $: guideName = GUIDE_ROUTES.get(currentRouteName) ?? '';
   $: guidePdfUrl = guideName
@@ -63,7 +70,14 @@
     }
     const query = params.toString();
     const target = query ? `${$page.url.pathname}?${query}` : $page.url.pathname;
-    goto(target, { replaceState: true, noScroll: true, keepFocus: true });
+    goto(target, {
+      replaceState: true,
+      noScroll: true,
+      keepFocus: true,
+      // Senza questo lo state va perso e il premenu dimentica la rotta di
+      // destinazione, rimandando in home dopo la scelta dell'utente.
+      state: $page.state
+    });
   }
     // $: showProfileButton = page.url.pathname !== '/profilo';
   function handlePasswordChanged(message: string) {

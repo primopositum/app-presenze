@@ -44,6 +44,7 @@
     useJiraTimesheetMonthCache
   } from '$lib/hooks/useJiraTimesheetMonth';
   import type { JiraTimesheetActivity } from '$lib/services/jira';
+  import { buildUserFilename } from '$lib/utils/filenames';
   let loading = false;
   let error: string | null = null;
 
@@ -323,7 +324,10 @@ export const loadData = async () => {
       const url = URL.createObjectURL(payload.blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = payload.filename ?? `presenze-${year}-${String(month).padStart(2, '0')}.pdf`;
+      // Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+      link.download =
+        payload.filename ??
+        buildUserFilename(user, `presenze_${year}_${String(month).padStart(2, '0')}`, 'pdf');
       document.body.appendChild(link);
       link.click();
       link.remove();
