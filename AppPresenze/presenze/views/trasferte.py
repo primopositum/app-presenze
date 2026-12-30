@@ -15,6 +15,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from ..filenames import build_user_filename, find_auto_pdf
 from ..models import Utente, Trasferta, Signature, SignatureEvent
 from ..serializer import TrasfertaSerializer
 from ..TrasfertePDF import (
@@ -415,6 +416,8 @@ def trasferta_dossier(request, u_id: int, data: str):
                 firma=firma_enabled,
                 firma_path=firma_path,
                 reference_trasferta=reference_trasferta,
+                # Nel dossier le colonne di spesa senza valori vengono rimosse.
+                prune_empty_columns=True,
             )
             signature_applied = firma_enabled
         except ValidationError:
@@ -429,6 +432,7 @@ def trasferta_dossier(request, u_id: int, data: str):
                 firma=False,
                 firma_path=None,
                 reference_trasferta=reference_trasferta,
+                prune_empty_columns=True,
             )
     except Http404 as exc:
         if temp_dir is not None:
@@ -477,8 +481,8 @@ def trasferta_dossier(request, u_id: int, data: str):
     auto_pdf_expected = len(auto_ids) > 0
     auto_pdf_paths = []
     for auto_id in auto_ids:
-        candidate = pdf_root / mese_anno / f"{auto_id}.pdf"
-        if candidate.exists():
+        candidate = find_auto_pdf(pdf_root / mese_anno, auto_id)
+        if candidate is not None:
             auto_pdf_paths.append(candidate)
 
     has_scontrini = len(scontrini_pairs) > 0
@@ -500,7 +504,11 @@ def trasferta_dossier(request, u_id: int, data: str):
     out = BytesIO()
     with zipfile.ZipFile(out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
-            f"trasferte_{u_id}_{month_start.strftime('%Y_%m')}.pdf",
+            build_user_filename(
+                user,
+                f"trasferte_{month_start.strftime('%Y_%m')}",
+                "pdf",
+            ),
             pdf_trasferte,
         )
 
@@ -512,9 +520,11 @@ def trasferta_dossier(request, u_id: int, data: str):
 
     out.seek(0)
     data_audit = timezone.localdate().isoformat()
-    zip_filename = (
-        f"dossier_trasferte_{user.nome}_{user.cognome}_"
-        f"{month_start.strftime('%Y_%m')}.zip"
+    # Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+    zip_filename = build_user_filename(
+        user,
+        f"dossier_trasferte_{month_start.strftime('%Y_%m')}",
+        "zip",
     )
     response = FileResponse(out, as_attachment=True, filename=zip_filename)
     response["X-Dossier-Message"] = dossier_message
@@ -524,7 +534,7 @@ def trasferta_dossier(request, u_id: int, data: str):
     response["X-Dossier-Data-Audit"] = data_audit
     response["X-Firma-Status"] = firma_status
     response["Access-Control-Expose-Headers"] = (
-        "X-Dossier-Message, X-Dossier-Has-Scontrini, "
+        "Content-Disposition, X-Dossier-Message, X-Dossier-Has-Scontrini, "
         "X-Dossier-Has-Auto-Pdf, X-Dossier-Auto-Pdf-Expected, "
         "X-Dossier-Data-Audit, X-Firma-Status"
     )

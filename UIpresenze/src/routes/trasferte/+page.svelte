@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
+    import { page } from '$app/stores';
     import { fetchTrasfertaDossier, getTrasferte, type Trasferta } from '$lib/services/trasferte';
     import CreateTrasfertaForm from '$lib/components/CreateTrasfertaForm.svelte';
     import { timeEntryReload } from '$lib/stores/timeEntryReload';
@@ -13,6 +14,7 @@
     import { faDownload, faRotate } from '@fortawesome/free-solid-svg-icons';
     import { auth } from '$lib/stores/auth';
     import { fetchUsers, type User } from '$lib/services/users';
+    import { buildUserFilename, filenameFromContentDisposition } from '$lib/utils/filenames';
     import { getAutomobili, updateAutomobileCoeff, type Automobile } from '$lib/services/automobili';
     import {
       getFavoriteAutomobileId,
@@ -27,7 +29,13 @@
     let dossierError: string | null = null;
     let dossierMonth = new Date().toISOString().slice(0, 7);
     let dossierDate = `${dossierMonth}-01`;
-    let dossierUsers: Array<{ id: number; label: string }> = [];
+    let dossierUsers: Array<{
+      id: number;
+      label: string;
+      nome: string;
+      cognome: string;
+      isActive: boolean;
+    }> = [];
     let selectedDossierUserId = '';
     let usersLoaded = false;
     let usersLoading = false;
@@ -170,7 +178,10 @@
           .filter((u: User) => !u.is_superuser)
           .map((u: User) => ({
             id: Number(u.id),
-            label: `${u.nome ?? ''} ${u.cognome ?? ''}`.trim() || `Utente ${u.id}`
+            label: `${u.nome ?? ''} ${u.cognome ?? ''}`.trim() || `Utente ${u.id}`,
+            nome: u.nome ?? '',
+            cognome: u.cognome ?? '',
+            isActive: u.is_active !== false
           }))
           .filter((u) => Number.isFinite(u.id))
           .sort((a, b) => a.label.localeCompare(b.label, 'it'));
@@ -183,12 +194,30 @@
       }
     }
 
+    $: showAllUsers = $page.url.searchParams.get('show_all_users') === '1';
+    $: visibleDossierUsers = dossierUsers.filter((u) => showAllUsers || u.isActive);
+    // Se il toggle nasconde l'utente selezionato, azzera la scelta: evita di
+    // generare un dossier per un utente non piu' presente nella tendina.
+    $: if (
+      selectedDossierUserId &&
+      !visibleDossierUsers.some((u) => String(u.id) === selectedDossierUserId)
+    ) {
+      selectedDossierUserId = '';
+    }
+
     function getDossierTargetUserId(): number | null {
       if (!isSuperuser) {
         return currentUserId ? Number(currentUserId) : null;
       }
       const parsed = Number(selectedDossierUserId);
       return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    }
+
+    function getDossierTargetUser(targetUserId: number) {
+      const fromList = dossierUsers.find((u) => u.id === targetUserId);
+      if (fromList) return { nome: fromList.nome, cognome: fromList.cognome, id: fromList.id };
+      const me = $auth.user;
+      return { nome: me?.nome ?? '', cognome: me?.cognome ?? '', id: targetUserId };
     }
 
     function monthToFirstDay(monthValue: string): string {
@@ -221,7 +250,16 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `dossier_trasferte_${targetUserId}_${dossierDate}.zip`;
+        // Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>.
+        // Il backend la applica già: si riusa il suo nome, con fallback locale.
+        a.download =
+          filenameFromContentDisposition(res.headers.get('Content-Disposition')) ??
+          buildUserFilename(
+            getDossierTargetUser(targetUserId),
+            `dossier_trasferte_${dossierMonth.replace('-', '_')}`,
+            'zip',
+            targetUserId
+          );
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -287,7 +325,7 @@
                 <span>Utente</span>
                 <select bind:value={selectedDossierUserId} disabled={usersLoading}>
                   <option value="">Seleziona utente</option>
-                  {#each dossierUsers as user (user.id)}
+                  {#each visibleDossierUsers as user (user.id)}
                     <option value={String(user.id)}>
                       {user.label}
                     </option>

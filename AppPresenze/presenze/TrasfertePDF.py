@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -23,10 +24,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from docx import Document
-from docx.shared import Cm
+from docx.shared import Cm, Pt
 
 from pypdf import PdfWriter
 
+from .docx_columns import prune_empty_expense_columns
+from .filenames import build_user_filename
 from .models import Contratto, Signature, SignatureEvent, Spesa, Trasferta, Utente
 
 
@@ -40,6 +43,10 @@ DOCX_TEMPLATE_PATH = Path(
 
 SIGNATURE_WIDTH_CM = 5.0
 SIGNATURE_HEIGHT_CM = 2.5
+MONEY_CELL_SHRINK_THRESHOLD = Decimal("100.00")
+MONEY_CELL_FONT_SIZE_PT = 9
+ROUND_TRIP_LABEL = "andata-ritorno"
+ROUND_TRIP_LABEL_FONT_SIZE_PT = 7
 
 # Estensioni dei giustificativi che vanno convertiti in PDF prima di essere allegati.
 IMAGE_SCONTRINO_SUFFIXES = {".jpg", ".jpeg", ".png"}
@@ -72,7 +79,8 @@ def _italian_month_year(d: date) -> str:
 
 def _format_money(value: Decimal) -> str:
     amount = f"{value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}".replace(".", ",")
-    return f"{amount}\u00a0€"
+    # Lo spazio non separabile mantiene importo e simbolo € sulla stessa riga.
+    return f"{amount}\u00a0\u20ac"
 
 
 def _format_decimal(value: Decimal) -> str:
@@ -95,6 +103,13 @@ def _unique_tragitto_places(tragitto: List[str]) -> List[str]:
         seen.add(key)
         places.append(place)
     return places
+
+
+def _is_round_trip_tragitto(tragitto: List[str]) -> bool:
+    """Riconosce i percorsi A-B-B-A salvati dal comando andata/ritorno."""
+    places = [" ".join(str(place).strip().lower().split()) for place in (tragitto or [])]
+    places = [place for place in places if place]
+    return len(places) >= 4 and len(set(places)) >= 2 and places == list(reversed(places))
 
 
 def _previous_month_range_from(base_date: date) -> Tuple[date, date]:
@@ -131,6 +146,40 @@ def _replace_text_in_row(row, replacements: Dict[str, str]) -> None:
     for cell in row.cells:
         for paragraph in cell.paragraphs:
             _replace_text_in_paragraph(paragraph, replacements)
+        _shrink_long_money_cell_text(cell)
+
+
+def _shrink_long_money_cell_text(cell) -> None:
+    """Riduce gli importi oltre 100 euro per mantenerli su una sola riga."""
+    text = cell.text.replace("\n", "")
+    match = re.search(r"-?\d[\d.]*,\d{2}(?=\s*\u20ac)", text)
+    if match is None:
+        return
+
+    try:
+        amount = Decimal(match.group(0).replace(".", "").replace(",", "."))
+    except InvalidOperation:
+        return
+
+    if abs(amount) <= MONEY_CELL_SHRINK_THRESHOLD:
+        return
+
+    for paragraph in cell.paragraphs:
+        for run in paragraph.runs:
+            if run.text:
+                run.font.size = Pt(MONEY_CELL_FONT_SIZE_PT)
+
+
+def _append_round_trip_label(cell) -> None:
+    """Aggiunge la nota sotto tragitto e azienda mantenendola discreta."""
+    paragraph = cell.add_paragraph()
+    if len(cell.paragraphs) > 1:
+        paragraph.alignment = cell.paragraphs[-2].alignment
+    paragraph.paragraph_format.space_before = Pt(0)
+    paragraph.paragraph_format.space_after = Pt(0)
+    run = paragraph.add_run(ROUND_TRIP_LABEL)
+    run.italic = True
+    run.font.size = Pt(ROUND_TRIP_LABEL_FONT_SIZE_PT)
 
 
 def _replace_text_in_part(part, replacements: Dict[str, str]) -> None:
@@ -230,6 +279,7 @@ class TrasfertaRow:
     hote: Decimal
     other: Decimal
     ped: Decimal
+    round_trip: bool = False
 
     @property
     def total(self) -> Decimal:
@@ -259,7 +309,8 @@ def _build_rows_and_totals(trasferte: List[Trasferta]) -> Tuple[List[TrasfertaRo
     for tr in trasferte:
         grouped: Dict[int, Decimal] = {}
         km_total = Decimal("0.00")
-        for spesa in tr.spese.all():
+        spese = list(tr.spese.all())
+        for spesa in spese:
             value = Decimal(str(spesa.importo))
             if spesa.type == Spesa.TrasfertaType.KM:
                 km_total += value
@@ -285,6 +336,11 @@ def _build_rows_and_totals(trasferte: List[Trasferta]) -> Tuple[List[TrasfertaRo
                 + grouped.get(Spesa.TrasfertaType.ALTRO, Decimal("0.00"))
             ),
             ped=grouped.get(Spesa.TrasfertaType.PEDAGGI, Decimal("0.00")),
+            round_trip=any(
+                spesa.type == Spesa.TrasfertaType.KM
+                and _is_round_trip_tragitto(spesa.tragitto)
+                for spesa in spese
+            ),
         )
         rows.append(row)
 
@@ -307,6 +363,7 @@ def _fill_docx(
     totals_map: Dict[str, str],
     firma: bool,
     firma_path: Path | None,
+    prune_empty_columns: bool = True,
 ) -> BytesIO:
     if not template_path.exists():
         raise Http404(f"Template DOCX non trovato: {template_path}")
@@ -339,7 +396,13 @@ def _fill_docx(
 
         if rows:
             for row_obj, data in zip(row_objs, rows):
+                tragitto_cell = next(
+                    (cell for cell in row_obj.cells if "#Tragitto" in cell.text),
+                    None,
+                )
                 _replace_text_in_row(row_obj, data.to_placeholders())
+                if data.round_trip and tragitto_cell is not None:
+                    _append_round_trip_label(tragitto_cell)
         else:
             _replace_text_in_row(
                 row_objs[0],
@@ -358,6 +421,10 @@ def _fill_docx(
         _replace_text_in_part(doc, {"#FIRMA": ""})
         for part in _iter_header_footer_parts(doc):
             _replace_text_in_part(part, {"#FIRMA": ""})
+
+    # Potatura a documento già compilato: decide in base ai valori reali in cella.
+    if prune_empty_columns:
+        prune_empty_expense_columns(doc)
 
     out = BytesIO()
     doc.save(out)
@@ -545,9 +612,13 @@ def build_trasferte_pdf_bytes(
     firma: bool = False,
     firma_path: Path | None = None,
     reference_trasferta: Trasferta | None = None,
+    prune_empty_columns: bool = True,
 ) -> bytes:
     """
     Costruisce il PDF trasferte a partire da una lista di trasferte già filtrata.
+
+    Per impostazione predefinita le colonne di spesa senza alcun valore
+    vengono rimosse dalla tabella in ogni PDF trasferte.
     """
     rows, month_totals, grand_total = _build_rows_and_totals(trasferte)
 
@@ -598,6 +669,7 @@ def build_trasferte_pdf_bytes(
             totals_map=totals_map,
             firma=firma,
             firma_path=firma_path,
+            prune_empty_columns=prune_empty_columns,
         )
     except (Http404, ValidationError):
         raise
@@ -716,10 +788,15 @@ class TrasfertePDFView(APIView):
             )
 
         pdf_stream = BytesIO(pdf_bytes)
-        filename = f"trasferte_{user.nome}_{user.cognome}_{start_prev_month.strftime('%Y_%m')}.pdf"
+        # Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+        filename = build_user_filename(
+            user,
+            f"trasferte_{start_prev_month.strftime('%Y_%m')}",
+            "pdf",
+        )
         response = FileResponse(pdf_stream, as_attachment=True, filename=filename)
         response["X-Firma-Status"] = firma_status
-        response["Access-Control-Expose-Headers"] = "X-Firma-Status"
+        response["Access-Control-Expose-Headers"] = "Content-Disposition, X-Firma-Status"
         return response
 
 
@@ -829,10 +906,15 @@ class TrasfertaSingolaPDFView(APIView):
             )
 
         pdf_stream = BytesIO(pdf_bytes)
-        filename = f"trasferta_{user.nome}_{user.cognome}_{trasferta.data.strftime('%Y_%m_%d')}.pdf"
+        # Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+        filename = build_user_filename(
+            user,
+            f"trasferta_{trasferta.data.strftime('%Y_%m_%d')}",
+            "pdf",
+        )
         response = FileResponse(pdf_stream, as_attachment=True, filename=filename)
         response["X-Firma-Status"] = firma_status
-        response["Access-Control-Expose-Headers"] = "X-Firma-Status"
+        response["Access-Control-Expose-Headers"] = "Content-Disposition, X-Firma-Status"
         return response
 
 

@@ -27,6 +27,7 @@ from rest_framework.response import Response
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import NameObject, BooleanObject
 
+from .filenames import build_user_filename, safe_filename_part
 from .models import JiraGlobals, TimeEntry, Utente
 
 
@@ -58,10 +59,8 @@ ITALIAN_MONTHS = [
 
 
 def _safe_filename_part(value) -> str:
-    text = str(value or "").strip()
-    text = re.sub(r"\s+", "_", text)
-    text = re.sub(r"[^A-Za-z0-9_.-]", "", text)
-    return text or "utente"
+    """Compatibilità: delega alla normalizzazione condivisa in filenames.py."""
+    return safe_filename_part(value, "utente")
 
 
 @dataclass
@@ -396,10 +395,10 @@ class PresenzeMeseScorsoPDFView(APIView):
 
         pdf_io = fill_pdf(PDF_TEMPLATE_PATH, full_name, days_data)
 
-        nome_file = _safe_filename_part(user.nome)
-        cognome_file = _safe_filename_part(user.cognome)
-        if is_super:
-            nome_file = f"{nome_file}[{user.id}]"
-            cognome_file = f"{cognome_file}[{user.id}]"
-        filename = f"presenze_{nome_file}_{cognome_file}_{start_date.strftime('%Y_%m')}.pdf"
+        # Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+        filename = build_user_filename(
+            user,
+            f"presenze_{start_date.strftime('%Y_%m')}",
+            "pdf",
+        )
         return FileResponse(pdf_io, as_attachment=True, filename=filename)

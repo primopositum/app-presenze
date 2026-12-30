@@ -18,6 +18,12 @@
   let loading = false;
 
   $: route = (($page.state as CustomState | null)?.route) ?? '/';
+  // Il toggle "mostra tutti gli utenti" dell'header guida la visibilita' dei
+  // non attivi; i superuser restano comunque fuori dal premenu.
+  $: showAllUsers = $page.url.searchParams.get('show_all_users') === '1';
+  $: visibleUsers = users.filter(
+    (u: User) => !u.is_superuser && (showAllUsers || u.is_active !== false)
+  );
 
   function isUser(x: unknown): x is User {
     return (
@@ -89,15 +95,13 @@
   <p>Errore: {error}</p>
 {:else}
   <div class="profiles-grid grid gap-6 [grid-template-columns:repeat(auto-fit,minmax(320px,1fr))]">
-    {#if users.length > 0}
-      {#each users as u (u.id)}
-        {#if !u.is_superuser}
-          <div class="w-full profile-grid-item">
-            <button class="userButton" type="button" on:click={() => handlePickUser(u)}>
-              <ProfileCard user={u} />
-            </button>
-          </div>
-        {/if}
+    {#if visibleUsers.length > 0}
+      {#each visibleUsers as u (u.id)}
+        <div class="w-full profile-grid-item">
+          <button class="userButton" type="button" on:click={() => handlePickUser(u)}>
+            <ProfileCard user={u} />
+          </button>
+        </div>
       {/each}
     {/if}
   </div>

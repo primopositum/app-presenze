@@ -22,6 +22,7 @@
   } from '$lib/services/automobilePreference';
   import { useCreateSpese, useScontrini, useValidateTrasferta, useTrasfertaSinglePdf } from '$lib/hooks/useTrasferte';
   import type { User } from '$lib/services/users';
+  import { buildUserFilename } from '$lib/utils/filenames';
   import LoaderOverlay from '$lib/components/loader/LoaderOverlay.svelte';
   import SpeseCard from '$lib/components/SpeseCard.svelte';
   import FormSpesa from '$lib/components/FormSpesa.svelte';
@@ -322,7 +323,12 @@
       const url = URL.createObjectURL(res.payload);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `trasferta_${item.utente_nome}_${item.utente_cognome}_${item.data}.pdf`;
+      // Convenzione nomi file: <cognome>_<nome>_<ID>_<descrizione>.<estensione>
+      a.download = buildUserFilename(
+        { nome: item.utente_nome, cognome: item.utente_cognome, id: getTrasfertaOwnerId(item) },
+        `trasferta_${item.data.replace(/-/g, '_')}`,
+        'pdf'
+      );
       document.body.appendChild(a);
       a.click();
       a.remove();

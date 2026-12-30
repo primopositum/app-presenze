@@ -17,7 +17,7 @@
       goto('/JiraBoard', { state: { route } });
       return;
     }
-    if (user?.is_superuser){goto(`/preMenu`, {state : {route}});}
+    if (user?.is_superuser && route !== 'trasferte'){goto(`/preMenu`, {state : {route}});}
     else{goto(`/${route}`, {state : {route}});}
   }
   function toLogin(){ goto('/login'); }
