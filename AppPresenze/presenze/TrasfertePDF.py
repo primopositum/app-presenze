@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -24,7 +23,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from docx import Document
-from docx.shared import Cm, Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
 
 from pypdf import PdfWriter
 
@@ -43,8 +44,10 @@ DOCX_TEMPLATE_PATH = Path(
 
 SIGNATURE_WIDTH_CM = 5.0
 SIGNATURE_HEIGHT_CM = 2.5
-MONEY_CELL_SHRINK_THRESHOLD = Decimal("100.00")
-MONEY_CELL_FONT_SIZE_PT = 9
+# Formattazione unica per tutte le celle della tabella trasferte.
+# 9 pt mantiene su una sola riga anche gli importi oltre 100 euro.
+TABLE_FONT_NAME = "Cavolini"
+TABLE_FONT_SIZE_PT = 9
 ROUND_TRIP_LABEL = "andata-ritorno"
 ROUND_TRIP_LABEL_FONT_SIZE_PT = 7
 
@@ -146,28 +149,23 @@ def _replace_text_in_row(row, replacements: Dict[str, str]) -> None:
     for cell in row.cells:
         for paragraph in cell.paragraphs:
             _replace_text_in_paragraph(paragraph, replacements)
-        _shrink_long_money_cell_text(cell)
 
 
-def _shrink_long_money_cell_text(cell) -> None:
-    """Riduce gli importi oltre 100 euro per mantenerli su una sola riga."""
-    text = cell.text.replace("\n", "")
-    match = re.search(r"-?\d[\d.]*,\d{2}(?=\s*\u20ac)", text)
-    if match is None:
-        return
+def _apply_table_font(run, size_pt: float = TABLE_FONT_SIZE_PT) -> None:
+    run.font.name = TABLE_FONT_NAME
+    run._r.rPr.rFonts.set(qn("w:cs"), TABLE_FONT_NAME)
+    run.font.size = Pt(size_pt)
+    run.font.color.rgb = RGBColor(0, 0, 0)
 
-    try:
-        amount = Decimal(match.group(0).replace(".", "").replace(",", "."))
-    except InvalidOperation:
-        return
 
-    if abs(amount) <= MONEY_CELL_SHRINK_THRESHOLD:
-        return
-
-    for paragraph in cell.paragraphs:
-        for run in paragraph.runs:
-            if run.text:
-                run.font.size = Pt(MONEY_CELL_FONT_SIZE_PT)
+def _apply_uniform_table_format(table) -> None:
+    """Uniforma font, dimensione, colore e allineamento di tutte le celle."""
+    for row in table.rows:
+        for cell in row.cells:
+            for paragraph in cell.paragraphs:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                for run in paragraph.runs:
+                    _apply_table_font(run)
 
 
 def _append_round_trip_label(cell) -> None:
@@ -178,8 +176,8 @@ def _append_round_trip_label(cell) -> None:
     paragraph.paragraph_format.space_before = Pt(0)
     paragraph.paragraph_format.space_after = Pt(0)
     run = paragraph.add_run(ROUND_TRIP_LABEL)
+    _apply_table_font(run, ROUND_TRIP_LABEL_FONT_SIZE_PT)
     run.italic = True
-    run.font.size = Pt(ROUND_TRIP_LABEL_FONT_SIZE_PT)
 
 
 def _replace_text_in_part(part, replacements: Dict[str, str]) -> None:
@@ -386,6 +384,9 @@ def _fill_docx(
             for row in table.rows:
                 _replace_text_in_row(row, merged_general)
             continue
+
+        # Prima di duplicare la riga template, così ogni copia eredita il formato.
+        _apply_uniform_table_format(table)
 
         row_objs = [template_row]
         for _ in rows[1:]:

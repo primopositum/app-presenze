@@ -2,64 +2,24 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase
 from docx import Document
-from docx.shared import Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 from presenze.TrasfertePDF import (
     DOCX_TEMPLATE_PATH,
-    MONEY_CELL_FONT_SIZE_PT,
     ROUND_TRIP_LABEL,
     ROUND_TRIP_LABEL_FONT_SIZE_PT,
+    TABLE_FONT_NAME,
+    TABLE_FONT_SIZE_PT,
     TrasfertaRow,
     _fill_docx,
     _format_money,
     _is_round_trip_tragitto,
-    _shrink_long_money_cell_text,
 )
 
 
 class TestTrasfertePdfMoneyCells(SimpleTestCase):
     def test_format_money_uses_a_non_breaking_space_and_euro_symbol(self):
         self.assertEqual(_format_money(Decimal("1234.56")), "1234,56\u00a0\u20ac")
-
-    def test_long_money_value_uses_a_smaller_font(self):
-        document = Document()
-        cell = document.add_table(rows=1, cols=1).cell(0, 0)
-        run = cell.paragraphs[0].add_run("1.234,56\u00a0\u20ac")
-        run.font.size = Pt(11)
-
-        _shrink_long_money_cell_text(cell)
-
-        self.assertEqual(run.font.size.pt, MONEY_CELL_FONT_SIZE_PT)
-
-    def test_short_money_value_keeps_the_template_font_size(self):
-        document = Document()
-        cell = document.add_table(rows=1, cols=1).cell(0, 0)
-        run = cell.paragraphs[0].add_run("12,34\u00a0\u20ac")
-        run.font.size = Pt(11)
-
-        _shrink_long_money_cell_text(cell)
-
-        self.assertEqual(run.font.size.pt, 11)
-
-    def test_exactly_one_hundred_keeps_the_template_font_size(self):
-        document = Document()
-        cell = document.add_table(rows=1, cols=1).cell(0, 0)
-        run = cell.paragraphs[0].add_run("100,00\u00a0\u20ac")
-        run.font.size = Pt(11)
-
-        _shrink_long_money_cell_text(cell)
-
-        self.assertEqual(run.font.size.pt, 11)
-
-    def test_value_over_one_hundred_uses_a_smaller_font(self):
-        document = Document()
-        cell = document.add_table(rows=1, cols=1).cell(0, 0)
-        run = cell.paragraphs[0].add_run("100,01\u00a0\u20ac")
-        run.font.size = Pt(11)
-
-        _shrink_long_money_cell_text(cell)
-
-        self.assertEqual(run.font.size.pt, MONEY_CELL_FONT_SIZE_PT)
 
 
 class TestTrasfertePdfLayout(SimpleTestCase):
@@ -121,3 +81,39 @@ class TestTrasfertePdfLayout(SimpleTestCase):
         )
         self.assertTrue(label_run.italic)
         self.assertEqual(label_run.font.size.pt, ROUND_TRIP_LABEL_FONT_SIZE_PT)
+
+    def test_all_table_cells_share_the_same_format(self):
+        amounts = [Decimal("12.34"), Decimal("1234.56")]
+        rows = [
+            TrasfertaRow(
+                date=f"2{idx}/12/2026",
+                tragitto="Milano / Roma",
+                azienda="Cliente",
+                km=Decimal("100.00"),
+                calc=amount,
+                park=amount,
+                rist=amount,
+                hote=amount,
+                other=amount,
+                ped=amount,
+            )
+            for idx, amount in enumerate(amounts)
+        ]
+        stream = _fill_docx(
+            template_path=DOCX_TEMPLATE_PATH,
+            general_data={},
+            rows=rows,
+            totals_map={f"#{n}": _format_money(Decimal("1246.90")) for n in range(1, 8)},
+            firma=False,
+            firma_path=None,
+        )
+        table = Document(stream).tables[0]
+
+        self.assertIn("1234,56\u00a0\u20ac", [c.text for r in table.rows for c in r.cells])
+        for row in table.rows:
+            for cell in row.cells:
+                for paragraph in cell.paragraphs:
+                    self.assertEqual(paragraph.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+                    for run in paragraph.runs:
+                        self.assertEqual(run.font.name, TABLE_FONT_NAME)
+                        self.assertEqual(run.font.size.pt, TABLE_FONT_SIZE_PT)

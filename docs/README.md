@@ -9,6 +9,7 @@ Questa cartella contiene la documentazione operativa e tecnica del progetto.
 | [`how-to-install.md`](how-to-install.md) | Guida all'installazione e configurazione | Sviluppatori, SysAdmin |
 | [`endpoints.md`](endpoints.md) | Referenza completa delle API | Sviluppatori, Frontend Dev |
 | [`guida-utente-minima.md`](guida-utente-minima.md) | Guida per utenti finali | Utenti (impiegati) |
+| [`ultimi-aggiornamenti.md`](ultimi-aggiornamenti.md) | Aggiornamenti recenti del branch dev e commit di riferimento | Tutti |
 | [`README.md`](README.md) | Questo file - panoramica documentazione | Tutti |
 
 ## 📚 Per Iniziare
