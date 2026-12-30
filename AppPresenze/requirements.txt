@@ -1,14 +1,18 @@
-Django==5.2.6
+Django==5.2.20
 python-dotenv
-djangorestframework
+djangorestframework>=3.18.2
 django-cors-headers
 psycopg2-binary
 holidays
 python-dateutil
-pypdf
+# pypdf 7.4.2 + fix CVE-2026-156183 (non ancora rilasciato): tornare a pypdf>7.4.2 appena pubblicato
+pypdf @ https://github.com/py-pdf/pypdf/archive/2550097432a05e044155ddc3be1266c6b3e181a3.zip
 python-docx
-gunicorn
+gunicorn>=27.0.1
 whitenoise
 djangorestframework-simplejwt
 requests
 cryptography
+# Dipendenze transitive: versioni minime per fix di sicurezza (Snyk)
+certifi>=2026.10.18
+sqlparse>=0.6.1

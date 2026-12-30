@@ -1,0 +1,19 @@
+# Snyk (https://snyk.io) policy file
+version: v1.25.0
+ignore:
+  SNYK-PYTHON-PYPDF-24636147:
+    - '*':
+        reason: >-
+          CVE-2026-156183: fix gia' incluso, pypdf e' fissato in requirements.txt
+          al commit upstream 2550097 (Snyk vede solo la versione 7.4.2).
+          Rimuovere quando esce una release successiva alla 7.4.2.
+        expires: 2027-01-29T00:00:00.000Z
+        created: 2026-12-30T00:00:00.000Z
+  SNYK-PYTHON-GUNICORN-24789383:
+    - '*':
+        reason: >-
+          CVE-2026-157163: nessuna versione corretta disponibile. Riguarda solo i
+          Dirty Arbiters, disattivati di default e non usati in questo progetto.
+        expires: 2027-01-29T00:00:00.000Z
+        created: 2026-12-30T00:00:00.000Z
+patch: {}
